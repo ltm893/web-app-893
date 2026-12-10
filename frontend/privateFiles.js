@@ -29,8 +29,10 @@ import {
   mineRootPrefix,
   musicDirectUploadError,
   folderActionItems,
+  fileRowMenuItems,
   libraryAddMenuItems,
   libraryFileMenuItems,
+  shareDelivery,
   listingLibrary,
   showFileUploadButton,
   canRenameLibraryKey,
@@ -493,6 +495,10 @@ function patchListedFileRow(fromKey, nextKey) {
       if (fn.includes("openClipFromMenu")) btn.setAttribute("onclick", `openClipFromMenu('${nextEnc}')`);
       else if (fn.includes("renameFromMenu")) btn.setAttribute("onclick", `renameFromMenu('${nextEnc}')`);
       else if (fn.includes("startCombineWith")) btn.setAttribute("onclick", `startCombineWith('${nextEnc}')`);
+      else if (fn.includes("shareFileFromMenu")) {
+        const size = Number(btn.getAttribute("data-size")) || 0;
+        btn.setAttribute("onclick", `shareFileFromMenu('${nextEnc}', ${size})`);
+      }
       else if (fn.includes("shareWithAllFromMenu")) btn.setAttribute("onclick", `shareWithAllFromMenu('${nextEnc}')`);
       else if (fn.includes("moveFromMenu")) btn.setAttribute("onclick", `moveFromMenu('${nextEnc}')`);
       else if (fn.includes("removeFromMenu")) btn.setAttribute("onclick", `removeFromMenu('${nextEnc}','${encodeURIComponent(nextName)}')`);
@@ -1653,58 +1659,105 @@ document.addEventListener("DOMContentLoaded", () => {
       e.preventDefault();
       dropZone.style.borderColor = "#b0bec5";
       dropZone.style.background  = "#f8fafc";
-      for (const file of Array.from(e.dataTransfer.files)) {
-        await handleUpload(file);
-      }
+      const files = snapshotFileList(e.dataTransfer?.files);
+      if (files.length) await handleUpload(files);
     });
   }
 });
 
-window.handleUpload = async function (overrideFile = null) {
-  const input    = document.getElementById("upload-input");
-  const statusEl = document.getElementById("upload-status");
-  const file     = overrideFile ?? input.files[0];
-  if (!file) { statusEl.textContent = "Please select a file first."; return; }
+let uploadRefreshTimer = null;
 
-  const blocked = musicDirectUploadError(currentTab, currentPrefix, currentUserId, file.name);
-  if (blocked) {
-    statusEl.textContent = blocked;
+function filesChosenForUpload(overrideFiles) {
+  if (overrideFiles == null) return snapshotFileList(document.getElementById("upload-input")?.files);
+  if (typeof File !== "undefined" && overrideFiles instanceof File) return [overrideFiles];
+  return snapshotFileList(overrideFiles);
+}
+
+async function uploadPrivateFile(apiUrl, file) {
+  const key = currentPrefix ? `${currentPrefix}${file.name}` : file.name;
+  const contentType = file.type || "application/octet-stream";
+  const res = await authFetch(`${apiUrl}files`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key, contentType }),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const { url } = await res.json();
+  const uploadRes = await fetch(url, {
+    method: "PUT",
+    headers: { "Content-Type": contentType },
+    body: file,
+  });
+  if (!uploadRes.ok) throw new Error(`Upload failed: HTTP ${uploadRes.status}`);
+}
+
+function showUploadOutcome(uploadedNames, failures) {
+  const statusEl = document.getElementById("upload-status");
+  if (!statusEl) return;
+  if (!uploadedNames.length) {
+    statusEl.textContent = failures.join(" ");
     statusEl.style.color = "red";
     return;
   }
-
-  const key = currentPrefix ? `${currentPrefix}${file.name}` : file.name;
-  statusEl.textContent = "Uploading…";
-  statusEl.style.color = "#555";
-
-  try {
-    const apiUrl = await getDropboxApiUrl();
-    const res = await authFetch(`${apiUrl}files`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ key, contentType: file.type || "application/octet-stream" }),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const { url } = await res.json();
-    const uploadRes = await fetch(url, {
-      method: "PUT",
-      headers: { "Content-Type": file.type || "application/octet-stream" },
-      body: file,
-    });
-    if (!uploadRes.ok) throw new Error(`Upload failed: HTTP ${uploadRes.status}`);
-    statusEl.textContent = `✅ ${file.name} uploaded.`;
-    statusEl.style.color = "green";
-    input.value = "";
-    setTimeout(() => {
+  const ok = uploadedNames.length === 1
+    ? `✅ ${uploadedNames[0]} uploaded.`
+    : `✅ ${uploadedNames.length} files uploaded.`;
+  statusEl.textContent = failures.length ? `${ok} ${failures.join(" ")}` : ok;
+  statusEl.style.color = failures.length ? "red" : "green";
+  clearTimeout(uploadRefreshTimer);
+  uploadRefreshTimer = setTimeout(() => {
+    if (!failures.length) {
       statusEl.textContent = "";
-      document.getElementById("upload-area").style.display = "none";
-      loadFiles(currentPrefix);
-    }, 2000);
-  } catch (err) {
-    if (isAuthError(err)) { handleSessionExpired(); return; }
-    statusEl.textContent = `❌ ${err.message}`;
-    statusEl.style.color = "red";
+      const area = document.getElementById("upload-area");
+      if (area) area.style.display = "none";
+    }
+    loadFiles(currentPrefix);
+  }, 2000);
+}
+
+window.handleUpload = async function (overrideFiles = null) {
+  const input = document.getElementById("upload-input");
+  const statusEl = document.getElementById("upload-status");
+  const fromPicker = overrideFiles == null;
+  const files = filesChosenForUpload(overrideFiles);
+  if (!files.length) {
+    if (statusEl) statusEl.textContent = "Please select a file first.";
+    return;
   }
+  // Copy the File objects before clearing. iPhone empties the live list after the first request.
+  if (fromPicker && input) {
+    input.value = "";
+    const btn = document.getElementById("upload-area")?.querySelector("button");
+    if (btn) btn.disabled = true;
+  }
+  clearTimeout(uploadRefreshTimer);
+
+  const uploadedNames = [];
+  const failures = [];
+  let apiUrl = "";
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    const blocked = musicDirectUploadError(currentTab, currentPrefix, currentUserId, file.name);
+    if (blocked) {
+      failures.push(blocked);
+      continue;
+    }
+    if (statusEl) {
+      statusEl.style.color = "#555";
+      statusEl.textContent = files.length === 1
+        ? "Uploading…"
+        : `Uploading ${i + 1} of ${files.length}…`;
+    }
+    try {
+      if (!apiUrl) apiUrl = await getDropboxApiUrl();
+      await uploadPrivateFile(apiUrl, file);
+      uploadedNames.push(file.name);
+    } catch (err) {
+      if (isAuthError(err)) { handleSessionExpired(); return; }
+      failures.push(`❌ ${err.message}`);
+    }
+  }
+  showUploadOutcome(uploadedNames, failures);
 };
 
 // iPhone's native prompt applies the highlighted keyboard suggestion on OK.
@@ -2133,7 +2186,10 @@ async function loadFiles(prefix, { keepVisibleList = false, skipRenderWhen = nul
         ? `<input type="checkbox" class="video-combine-checkbox" data-key="${encodeURIComponent(f.key)}"${combinePrefillKeys.has(f.key) ? " checked" : ""} aria-label="Include ${escapeHtml(name)}" />`
         : "";
       const enc = encodeURIComponent(f.key);
-      const menuItems = useFileMenu ? libraryFileMenuItems({
+      const outsideItems = currentTab !== "shared"
+        ? (canMoveLibraryItem(currentTab, f.key, currentUserId) ? ["Rename", "Move"] : ["Rename"])
+        : [];
+      const baseItems = useFileMenu ? libraryFileMenuItems({
         library: listingLib,
         convertOn: videoConvertOn,
         isMp4: isMineMp4Key(f.key),
@@ -2143,9 +2199,12 @@ async function loadFiles(prefix, { keepVisibleList = false, skipRenderWhen = nul
         canShare: showShareWithAll(currentTab, f.key, currentUserId),
         canRename: currentTab !== "shared" || isSharedVideoFile(f.key),
         canMove: canMoveLibraryItem(currentTab, f.key, currentUserId),
-      }) : (!downloadMode && !videoCombineMode && currentTab !== "shared"
-        ? (canMoveLibraryItem(currentTab, f.key, currentUserId) ? ["Rename", "Move"] : ["Rename"])
-        : []);
+      }) : outsideItems;
+      const menuItems = fileRowMenuItems(baseItems, {
+        downloadMode,
+        combineMode: videoCombineMode,
+      });
+      const fileSize = Number(f.size) || 0;
       const fileMenu = menuItems.length
         ? `<div class="file-menu">
             <button type="button" class="file-menu-toggle" aria-haspopup="true" aria-expanded="false" aria-label="File" onclick="toggleFileMenu(event, '${enc}')">⋯</button>
@@ -2153,6 +2212,7 @@ async function loadFiles(prefix, { keepVisibleList = false, skipRenderWhen = nul
               ${menuItems.includes("Clip") ? `<button type="button" onclick="openClipFromMenu('${enc}')">Clip</button>` : ""}
               ${menuItems.includes("Rename") ? `<button type="button" onclick="renameFromMenu('${enc}')">Rename</button>` : ""}
               ${menuItems.includes("Combine") ? `<button type="button" onclick="startCombineWith('${enc}')">Combine</button>` : ""}
+              ${menuItems.includes("Share") ? `<button type="button" data-size="${fileSize}" onclick="shareFileFromMenu('${enc}', ${fileSize})">Share</button>` : ""}
               ${menuItems.includes("Share on DLIV") ? `<button type="button" onclick="shareWithAllFromMenu('${enc}')">Share on DLIV</button>` : ""}
               ${menuItems.includes("Move") ? `<button type="button" onclick="moveFromMenu('${enc}')">Move</button>` : ""}
               ${menuItems.includes("Remove") ? `<button type="button" onclick="removeFromMenu('${enc}','${encodeURIComponent(name)}')">Remove</button>` : ""}
@@ -3503,6 +3563,44 @@ window.downloadFolderFromMenu = async function (encodedKey) {
 };
 
 // ── Delete / folder ops ───────────────────────────────────────────────────────
+window.shareFileFromMenu = async function (encodedKey, size = 0) {
+  closeVideosMenus();
+  const key = decodeURIComponent(encodedKey || "");
+  const name = fileNameFromKey(key);
+  if (!key) return;
+  if (!(await ensureSignedIn())) { handleSessionExpired(); return; }
+  await withListOpProgress("Sharing", async () => {
+    try {
+      const url = await getPresignedUrl(key);
+      if (shareDelivery(size) === "file") {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        const file = new File([blob], name, { type: blob.type || "application/octet-stream" });
+        const payload = { files: [file], title: name };
+        if (navigator.share && (!navigator.canShare || navigator.canShare(payload))) {
+          await navigator.share(payload);
+          return;
+        }
+      }
+      if (navigator.share) {
+        await navigator.share({ title: name, url });
+        return;
+      }
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+        alert("This browser cannot open the share sheet. A download link was copied. It works for 12 hours.");
+        return;
+      }
+      alert("This browser cannot share files.");
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+      if (isAuthError(err)) { handleSessionExpired(); return; }
+      alert("Could not share: " + (err.message || "Error"));
+    }
+  });
+};
+
 window.handleDeleteFile = async function (encodedKey, name) {
   if (!confirmRemoveFile(encodedKey, name)) return;
   await withListOpProgress("Removing", async () => {

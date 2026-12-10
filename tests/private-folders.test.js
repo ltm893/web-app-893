@@ -9,8 +9,11 @@ import {
   compareLibraryFolders,
   isReservedLibraryFolder,
   folderActionItems,
+  fileRowMenuItems,
   libraryAddMenuItems,
   libraryFileMenuItems,
+  SHARE_FILE_MAX_BYTES,
+  shareDelivery,
   listingLibrary,
   mineLibraryKey,
   mineLibraryKeys,
@@ -269,6 +272,19 @@ test("Music and Photos album folders can be renamed; library roots cannot", () =
   assert.deepEqual(libraryFileMenuItems({
     library: "Photos", convertOn: false, isMp4: false, downloadMode: false, combineMode: false, canEdit: false, canRename: false,
   }), ["Remove"]);
+});
+
+test("every file menu offers Share and Remove", () => {
+  assert.deepEqual(fileRowMenuItems(["Rename", "Move"]), ["Rename", "Move", "Share", "Remove"]);
+  assert.deepEqual(fileRowMenuItems([]), ["Share", "Remove"]);
+  assert.deepEqual(fileRowMenuItems([
+    "Clip", "Rename", "Combine", "Share on DLIV", "Remove",
+  ]), ["Clip", "Rename", "Combine", "Share", "Share on DLIV", "Remove"]);
+  assert.deepEqual(fileRowMenuItems(["Rename", "Remove"], { downloadMode: true }), []);
+  assert.deepEqual(fileRowMenuItems(["Rename"], { combineMode: true }), []);
+  assert.equal(shareDelivery(SHARE_FILE_MAX_BYTES), "file");
+  assert.equal(shareDelivery(SHARE_FILE_MAX_BYTES + 1), "link");
+  assert.equal(shareDelivery(undefined), "file");
 });
 
 test("a folder with files offers Download in Mine and All DLIV Users", () => {
