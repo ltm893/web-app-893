@@ -11,7 +11,7 @@ No Amplify SDK. `auth.js` uses raw Cognito SRP. Tokens live in `localStorage` an
 ## Features
 
 - **Slideshows** — public albums from `dropbox-893` (`GET /albums`)
-- **Dropbox** — private files (Cognito JWT). All DLIV Users has no Add. A video there can be renamed or moved to another folder under Videos. From Mine, **Move** places a file or folder somewhere else in that account, and **Share on DLIV** copies a Music, Photos, or Videos file or album into a folder with that person's name. Clip and Combine on an All DLIV Users video save the new MP4 in that folder when video convert is on.
+- **Dropbox** — private files (Cognito JWT). All DLIV Users has no Add. A video there can be renamed or moved to another folder under Videos. From Mine, **Move** places a file or folder somewhere else in that account, and **Share on DLIV** copies a Music, Photos, or Videos file or album into a folder with that person's name. Every file also has **Share**, which opens the device share sheet with that file, and **Remove**. A file larger than 80 MB shares a 12-hour download link instead. Clip and Combine on an All DLIV Users video save the new MP4 in that folder when video convert is on.
 - **Calendar** — CRUD via `calendar-893`
 - **PDF Search** — shown when `PDF_SEARCH_API_URL` is set (`pdf-search-893`). Search, plus multipart S3 intake of PDFs into the docs bucket.
 

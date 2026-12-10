@@ -213,6 +213,28 @@ export function libraryFileMenuItems({ library, convertOn, isMp4, downloadMode, 
   return items;
 }
 
+// Files above this size are shared as a 12-hour download link. Smaller files go out through the device share sheet.
+export const SHARE_FILE_MAX_BYTES = 80 * 1024 * 1024;
+
+export function shareDelivery(size) {
+  const n = Number(size);
+  if (Number.isFinite(n) && n > SHARE_FILE_MAX_BYTES) return "link";
+  return "file";
+}
+
+export function fileRowMenuItems(base, { downloadMode = false, combineMode = false } = {}) {
+  if (downloadMode || combineMode) return [];
+  const next = Array.isArray(base) ? [...base] : [];
+  if (!next.includes("Share")) {
+    const shareOn = next.indexOf("Share on DLIV");
+    const removeAt = next.indexOf("Remove");
+    const at = shareOn >= 0 ? shareOn : (removeAt >= 0 ? removeAt : next.length);
+    next.splice(at, 0, "Share");
+  }
+  if (!next.includes("Remove")) next.push("Remove");
+  return next;
+}
+
 export function folderActionItems({
   downloadMode = false,
   canRename = false,

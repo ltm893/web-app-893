@@ -29,8 +29,10 @@ import {
   mineRootPrefix,
   musicDirectUploadError,
   folderActionItems,
+  fileRowMenuItems,
   libraryAddMenuItems,
   libraryFileMenuItems,
+  shareDelivery,
   listingLibrary,
   showFileUploadButton,
   canRenameLibraryKey,
@@ -493,6 +495,10 @@ function patchListedFileRow(fromKey, nextKey) {
       if (fn.includes("openClipFromMenu")) btn.setAttribute("onclick", `openClipFromMenu('${nextEnc}')`);
       else if (fn.includes("renameFromMenu")) btn.setAttribute("onclick", `renameFromMenu('${nextEnc}')`);
       else if (fn.includes("startCombineWith")) btn.setAttribute("onclick", `startCombineWith('${nextEnc}')`);
+      else if (fn.includes("shareFileFromMenu")) {
+        const size = Number(btn.getAttribute("data-size")) || 0;
+        btn.setAttribute("onclick", `shareFileFromMenu('${nextEnc}', ${size})`);
+      }
       else if (fn.includes("shareWithAllFromMenu")) btn.setAttribute("onclick", `shareWithAllFromMenu('${nextEnc}')`);
       else if (fn.includes("moveFromMenu")) btn.setAttribute("onclick", `moveFromMenu('${nextEnc}')`);
       else if (fn.includes("removeFromMenu")) btn.setAttribute("onclick", `removeFromMenu('${nextEnc}','${encodeURIComponent(nextName)}')`);
@@ -2180,7 +2186,10 @@ async function loadFiles(prefix, { keepVisibleList = false, skipRenderWhen = nul
         ? `<input type="checkbox" class="video-combine-checkbox" data-key="${encodeURIComponent(f.key)}"${combinePrefillKeys.has(f.key) ? " checked" : ""} aria-label="Include ${escapeHtml(name)}" />`
         : "";
       const enc = encodeURIComponent(f.key);
-      const menuItems = useFileMenu ? libraryFileMenuItems({
+      const outsideItems = currentTab !== "shared"
+        ? (canMoveLibraryItem(currentTab, f.key, currentUserId) ? ["Rename", "Move"] : ["Rename"])
+        : [];
+      const baseItems = useFileMenu ? libraryFileMenuItems({
         library: listingLib,
         convertOn: videoConvertOn,
         isMp4: isMineMp4Key(f.key),
@@ -2190,9 +2199,12 @@ async function loadFiles(prefix, { keepVisibleList = false, skipRenderWhen = nul
         canShare: showShareWithAll(currentTab, f.key, currentUserId),
         canRename: currentTab !== "shared" || isSharedVideoFile(f.key),
         canMove: canMoveLibraryItem(currentTab, f.key, currentUserId),
-      }) : (!downloadMode && !videoCombineMode && currentTab !== "shared"
-        ? (canMoveLibraryItem(currentTab, f.key, currentUserId) ? ["Rename", "Move"] : ["Rename"])
-        : []);
+      }) : outsideItems;
+      const menuItems = fileRowMenuItems(baseItems, {
+        downloadMode,
+        combineMode: videoCombineMode,
+      });
+      const fileSize = Number(f.size) || 0;
       const fileMenu = menuItems.length
         ? `<div class="file-menu">
             <button type="button" class="file-menu-toggle" aria-haspopup="true" aria-expanded="false" aria-label="File" onclick="toggleFileMenu(event, '${enc}')">⋯</button>
@@ -2200,6 +2212,7 @@ async function loadFiles(prefix, { keepVisibleList = false, skipRenderWhen = nul
               ${menuItems.includes("Clip") ? `<button type="button" onclick="openClipFromMenu('${enc}')">Clip</button>` : ""}
               ${menuItems.includes("Rename") ? `<button type="button" onclick="renameFromMenu('${enc}')">Rename</button>` : ""}
               ${menuItems.includes("Combine") ? `<button type="button" onclick="startCombineWith('${enc}')">Combine</button>` : ""}
+              ${menuItems.includes("Share") ? `<button type="button" data-size="${fileSize}" onclick="shareFileFromMenu('${enc}', ${fileSize})">Share</button>` : ""}
               ${menuItems.includes("Share on DLIV") ? `<button type="button" onclick="shareWithAllFromMenu('${enc}')">Share on DLIV</button>` : ""}
               ${menuItems.includes("Move") ? `<button type="button" onclick="moveFromMenu('${enc}')">Move</button>` : ""}
               ${menuItems.includes("Remove") ? `<button type="button" onclick="removeFromMenu('${enc}','${encodeURIComponent(name)}')">Remove</button>` : ""}
@@ -3550,6 +3563,44 @@ window.downloadFolderFromMenu = async function (encodedKey) {
 };
 
 // ── Delete / folder ops ───────────────────────────────────────────────────────
+window.shareFileFromMenu = async function (encodedKey, size = 0) {
+  closeVideosMenus();
+  const key = decodeURIComponent(encodedKey || "");
+  const name = fileNameFromKey(key);
+  if (!key) return;
+  if (!(await ensureSignedIn())) { handleSessionExpired(); return; }
+  await withListOpProgress("Sharing", async () => {
+    try {
+      const url = await getPresignedUrl(key);
+      if (shareDelivery(size) === "file") {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        const file = new File([blob], name, { type: blob.type || "application/octet-stream" });
+        const payload = { files: [file], title: name };
+        if (navigator.share && (!navigator.canShare || navigator.canShare(payload))) {
+          await navigator.share(payload);
+          return;
+        }
+      }
+      if (navigator.share) {
+        await navigator.share({ title: name, url });
+        return;
+      }
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+        alert("This browser cannot open the share sheet. A download link was copied. It works for 12 hours.");
+        return;
+      }
+      alert("This browser cannot share files.");
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+      if (isAuthError(err)) { handleSessionExpired(); return; }
+      alert("Could not share: " + (err.message || "Error"));
+    }
+  });
+};
+
 window.handleDeleteFile = async function (encodedKey, name) {
   if (!confirmRemoveFile(encodedKey, name)) return;
   await withListOpProgress("Removing", async () => {

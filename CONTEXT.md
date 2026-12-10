@@ -115,7 +115,7 @@ web-app-893/
 
 Fork this repo for a new domain. `dliv-web` is the dliv.com deployment of this template, not the repo to fork. Pushing this repo does not rebuild that site. Amplify clones `TEMPLATE_REF` only while building `dliv-web`. Rebuild that Amplify branch after the matching branch here is updated.
 
-All DLIV Users does not add files or folders. A video there can be renamed or moved inside Videos. Mine uses **Move** to place a file or folder somewhere else in that account. Music, Photos, and Videos stay where they are. **Share on DLIV** copies a Music, Photos, or Videos file or album into a folder named for that account.
+All DLIV Users does not add files or folders. A video there can be renamed or moved inside Videos. Mine uses **Move** to place a file or folder somewhere else in that account. Music, Photos, and Videos stay where they are. **Share on DLIV** copies a Music, Photos, or Videos file or album into a folder named for that account. Every file has **Share**, which opens the device share sheet with that file, and **Remove**. A file larger than 80 MB shares a 12-hour download link instead.
 
 Forgot password is on the sign-in forms. Cognito emails a code, and the form then shows only the code and the new password. The email text is the verification template in `cognito-s3-stack-893`.
 
