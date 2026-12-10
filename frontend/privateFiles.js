@@ -1653,58 +1653,105 @@ document.addEventListener("DOMContentLoaded", () => {
       e.preventDefault();
       dropZone.style.borderColor = "#b0bec5";
       dropZone.style.background  = "#f8fafc";
-      for (const file of Array.from(e.dataTransfer.files)) {
-        await handleUpload(file);
-      }
+      const files = snapshotFileList(e.dataTransfer?.files);
+      if (files.length) await handleUpload(files);
     });
   }
 });
 
-window.handleUpload = async function (overrideFile = null) {
-  const input    = document.getElementById("upload-input");
-  const statusEl = document.getElementById("upload-status");
-  const file     = overrideFile ?? input.files[0];
-  if (!file) { statusEl.textContent = "Please select a file first."; return; }
+let uploadRefreshTimer = null;
 
-  const blocked = musicDirectUploadError(currentTab, currentPrefix, currentUserId, file.name);
-  if (blocked) {
-    statusEl.textContent = blocked;
+function filesChosenForUpload(overrideFiles) {
+  if (overrideFiles == null) return snapshotFileList(document.getElementById("upload-input")?.files);
+  if (typeof File !== "undefined" && overrideFiles instanceof File) return [overrideFiles];
+  return snapshotFileList(overrideFiles);
+}
+
+async function uploadPrivateFile(apiUrl, file) {
+  const key = currentPrefix ? `${currentPrefix}${file.name}` : file.name;
+  const contentType = file.type || "application/octet-stream";
+  const res = await authFetch(`${apiUrl}files`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key, contentType }),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const { url } = await res.json();
+  const uploadRes = await fetch(url, {
+    method: "PUT",
+    headers: { "Content-Type": contentType },
+    body: file,
+  });
+  if (!uploadRes.ok) throw new Error(`Upload failed: HTTP ${uploadRes.status}`);
+}
+
+function showUploadOutcome(uploadedNames, failures) {
+  const statusEl = document.getElementById("upload-status");
+  if (!statusEl) return;
+  if (!uploadedNames.length) {
+    statusEl.textContent = failures.join(" ");
     statusEl.style.color = "red";
     return;
   }
-
-  const key = currentPrefix ? `${currentPrefix}${file.name}` : file.name;
-  statusEl.textContent = "Uploading…";
-  statusEl.style.color = "#555";
-
-  try {
-    const apiUrl = await getDropboxApiUrl();
-    const res = await authFetch(`${apiUrl}files`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ key, contentType: file.type || "application/octet-stream" }),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const { url } = await res.json();
-    const uploadRes = await fetch(url, {
-      method: "PUT",
-      headers: { "Content-Type": file.type || "application/octet-stream" },
-      body: file,
-    });
-    if (!uploadRes.ok) throw new Error(`Upload failed: HTTP ${uploadRes.status}`);
-    statusEl.textContent = `✅ ${file.name} uploaded.`;
-    statusEl.style.color = "green";
-    input.value = "";
-    setTimeout(() => {
+  const ok = uploadedNames.length === 1
+    ? `✅ ${uploadedNames[0]} uploaded.`
+    : `✅ ${uploadedNames.length} files uploaded.`;
+  statusEl.textContent = failures.length ? `${ok} ${failures.join(" ")}` : ok;
+  statusEl.style.color = failures.length ? "red" : "green";
+  clearTimeout(uploadRefreshTimer);
+  uploadRefreshTimer = setTimeout(() => {
+    if (!failures.length) {
       statusEl.textContent = "";
-      document.getElementById("upload-area").style.display = "none";
-      loadFiles(currentPrefix);
-    }, 2000);
-  } catch (err) {
-    if (isAuthError(err)) { handleSessionExpired(); return; }
-    statusEl.textContent = `❌ ${err.message}`;
-    statusEl.style.color = "red";
+      const area = document.getElementById("upload-area");
+      if (area) area.style.display = "none";
+    }
+    loadFiles(currentPrefix);
+  }, 2000);
+}
+
+window.handleUpload = async function (overrideFiles = null) {
+  const input = document.getElementById("upload-input");
+  const statusEl = document.getElementById("upload-status");
+  const fromPicker = overrideFiles == null;
+  const files = filesChosenForUpload(overrideFiles);
+  if (!files.length) {
+    if (statusEl) statusEl.textContent = "Please select a file first.";
+    return;
   }
+  // Copy the File objects before clearing. iPhone empties the live list after the first request.
+  if (fromPicker && input) {
+    input.value = "";
+    const btn = document.getElementById("upload-area")?.querySelector("button");
+    if (btn) btn.disabled = true;
+  }
+  clearTimeout(uploadRefreshTimer);
+
+  const uploadedNames = [];
+  const failures = [];
+  let apiUrl = "";
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    const blocked = musicDirectUploadError(currentTab, currentPrefix, currentUserId, file.name);
+    if (blocked) {
+      failures.push(blocked);
+      continue;
+    }
+    if (statusEl) {
+      statusEl.style.color = "#555";
+      statusEl.textContent = files.length === 1
+        ? "Uploading…"
+        : `Uploading ${i + 1} of ${files.length}…`;
+    }
+    try {
+      if (!apiUrl) apiUrl = await getDropboxApiUrl();
+      await uploadPrivateFile(apiUrl, file);
+      uploadedNames.push(file.name);
+    } catch (err) {
+      if (isAuthError(err)) { handleSessionExpired(); return; }
+      failures.push(`❌ ${err.message}`);
+    }
+  }
+  showUploadOutcome(uploadedNames, failures);
 };
 
 // iPhone's native prompt applies the highlighted keyboard suggestion on OK.
